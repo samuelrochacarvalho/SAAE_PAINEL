@@ -671,6 +671,50 @@ function atualizarStatusSilenciamento() {
     sincronizarSom();
 }
 
+// Indicadores do Funcionamento do Dia — nenhum comando MQTT é emitido aqui.
+let dadosFuncionamento = null;
+const CAMPOS_FUNCIONAMENTO = {
+    'horario-inicio': 'horario_inicio',
+    'primeiro-alta-100': 'primeiro_alta_100',
+    'primeiro-quadrada-100': 'primeiro_quadrada_100'
+};
+function formatarDuracao(segundos) {
+    if (!Number.isFinite(segundos) || segundos < 0) return '--:--:--';
+    const s = Math.floor(segundos);
+    return [Math.floor(s / 3600), Math.floor((s % 3600) / 60), s % 60]
+        .map(n => String(n).padStart(2, '0')).join(':');
+}
+function dataLocalBrasil() {
+    return new Intl.DateTimeFormat('en-CA', {timeZone:'America/Sao_Paulo', year:'numeric', month:'2-digit', day:'2-digit'}).format(new Date());
+}
+function renderizarFuncionamento() {
+    const dados = dadosFuncionamento;
+    const dataValida = dados && dados.data === dataLocalBrasil();
+    for (const [id, chave] of Object.entries(CAMPOS_FUNCIONAMENTO)) {
+        const el = document.getElementById(id);
+        if (el) el.textContent = dataValida && dados[chave] ? dados[chave] : '--:--:--';
+    }
+    const pares = [
+        ['tempo-trabalho', 'tempo_trabalho_segundos'],
+        ['tempo-ligada', 'tempo_ligada_segundos'],
+        ['tempo-desligada', 'tempo_desligada_segundos']
+    ];
+    // Calcula apenas a passagem do tempo desde a resposta válida.
+    // O servidor revalida os valores a cada 5 segundos.
+    const acrescimo = dataValida && dados.recebido_browser_em
+        ? Math.max(0, Math.floor((Date.now() - dados.recebido_browser_em) / 1000)) : 0;
+    for (const [id, chave] of pares) {
+        const el = document.getElementById(id);
+        if (!el) continue;
+        const original = dataValida && Number.isFinite(dados[chave]) ? dados[chave] : null;
+        // Quando há estado não confirmado, mantenha o placeholder.
+        const incrementa = chave === 'tempo_trabalho_segundos' ||
+            (chave === 'tempo_ligada_segundos' && dados.estado_atual === 'ligado') ||
+            (chave === 'tempo_desligada_segundos' && dados.estado_atual === 'desligado');
+        el.textContent = original === null ? '--:--:--' : formatarDuracao(original + (incrementa ? acrescimo : 0));
+    }
+}
+
 // Consulta os últimos registros do SQLite via PHP.
 let consultaEmAndamento = false;
 async function atualizarPainel() {
@@ -682,6 +726,9 @@ async function atualizarPainel() {
         const resultado = await resposta.json();
         if (!resultado.sucesso) throw new Error(resultado.mensagem || "Erro na API");
         validarHeartbeatDaSessao(resultado.comunicacao);
+        dadosFuncionamento = resultado.funcionamento_dia || null;
+        if (dadosFuncionamento) dadosFuncionamento.recebido_browser_em = Date.now();
+        renderizarFuncionamento();
         const feeds = resultado.feeds || {};
         atualizarNivel("nivelalta", "nivel-alta-agua", "nivel-alta-texto", feeds);
         atualizarNivel("nivelquadrada", "nivel-quadrada-agua", "nivel-quadrada-texto", feeds);
@@ -725,4 +772,5 @@ document.addEventListener("DOMContentLoaded", () => {
     setInterval(atualizarInterfaceComandoSirene, 1000);
     atualizarPainel();
     setInterval(atualizarPainel, 5000);
+    setInterval(renderizarFuncionamento, 1000);
 });

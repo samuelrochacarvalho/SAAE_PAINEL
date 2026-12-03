@@ -106,9 +106,77 @@ try {
         'critico' => $divergenciaAtiva && $segundosDivergencia > 120
     ];
 
+    // Funcionamento diário: somente eventos observados após instalar esta versão.
+    // Horários no fuso de Brasília; contadores reconstituídos a partir do SQLite.
+    $fuso = new DateTimeZone('America/Sao_Paulo');
+    $agora = new DateTimeImmutable('now', $fuso);
+    $hoje = $agora->format('Y-m-d');
+    $funcionamento = [
+        'data' => $hoje,
+        'horario_inicio' => null,
+        'tempo_trabalho_segundos' => null,
+        'tempo_ligada_segundos' => null,
+        'tempo_desligada_segundos' => null,
+        'primeiro_alta_100' => null,
+        'primeiro_quadrada_100' => null,
+        'calculado_em' => $agora->format(DateTimeInterface::ATOM),
+        'completo' => false,
+        'estado_atual' => null
+    ];
+
+    $existeEventos = $pdo->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'funcionamento_eventos'")->fetchColumn();
+    if ($existeEventos) {
+        $stmt = $pdo->prepare('SELECT tipo, valor, data_hora, timestamp FROM funcionamento_eventos WHERE dia = ? ORDER BY timestamp ASC, id ASC');
+        $stmt->execute([$hoje]);
+        $eventos = $stmt->fetchAll();
+        $inicio = null;
+        foreach ($eventos as $evento) {
+            $tipo = $evento['tipo'];
+            if ($tipo === 'primeiro_high' && $inicio === null) {
+                $inicio = (int)$evento['timestamp'];
+                $funcionamento['horario_inicio'] = (new DateTimeImmutable('@' . $inicio))->setTimezone($fuso)->format('H:i:s');
+            } elseif ($tipo === 'primeiro_alta_100' && $funcionamento['primeiro_alta_100'] === null) {
+                $funcionamento['primeiro_alta_100'] = (new DateTimeImmutable('@' . $evento['timestamp']))->setTimezone($fuso)->format('H:i:s');
+            } elseif ($tipo === 'primeiro_quadrada_100' && $funcionamento['primeiro_quadrada_100'] === null) {
+                $funcionamento['primeiro_quadrada_100'] = (new DateTimeImmutable('@' . $evento['timestamp']))->setTimezone($fuso)->format('H:i:s');
+            }
+        }
+        if ($inicio !== null) {
+            $fim = $agora->getTimestamp();
+            $funcionamento['tempo_trabalho_segundos'] = max(0, $fim - $inicio);
+            $ultimaMarca = $inicio;
+            $estado = null;
+            $ligada = 0;
+            $desligada = 0;
+            $incerto = false;
+            foreach ($eventos as $evento) {
+                if ($evento['tipo'] !== 'rele_estado') continue;
+                $marca = (int)$evento['timestamp'];
+                if ($marca < $inicio || $marca > $fim) continue;
+                $delta = max(0, $marca - $ultimaMarca);
+                if ($estado === 'ligado') $ligada += $delta;
+                elseif ($estado === 'desligado') $desligada += $delta;
+                elseif ($delta > 0) $incerto = true;
+                $estado = strtolower(trim((string)$evento['valor']));
+                $ultimaMarca = $marca;
+            }
+            $delta = max(0, $fim - $ultimaMarca);
+            if ($estado === 'ligado') $ligada += $delta;
+            elseif ($estado === 'desligado') $desligada += $delta;
+            elseif ($delta > 0) $incerto = true;
+            $funcionamento['estado_atual'] = $estado;
+            if (!$incerto) {
+                $funcionamento['tempo_ligada_segundos'] = $ligada;
+                $funcionamento['tempo_desligada_segundos'] = $desligada;
+                $funcionamento['completo'] = true;
+            }
+        }
+    }
+
     echo json_encode([
         'sucesso' => true,
         'feeds' => $dados,
+        'funcionamento_dia' => $funcionamento,
         'comunicacao' => [
             'corrego' => [
                 'ultimo_heartbeat' => $ultimoHeartbeat ?: null,

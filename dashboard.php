@@ -1,7 +1,8 @@
 <?php
 require_once __DIR__ . '/api/proteger_acesso.php';
 saae_exigir_autorizacao();
-if (session_status() !== PHP_SESSION_ACTIVE) session_start();
+if (session_status() !== PHP_SESSION_ACTIVE)
+    session_start();
 if (empty($_SESSION['csrf_bomba'])) {
     $_SESSION['csrf_bomba'] = bin2hex(random_bytes(32));
 }
@@ -22,7 +23,8 @@ $titulo = 'SAAE | Painel Reservatorios';
 <body>
     <div class="layout">
         <aside class="sidebar">
-            <div class="brand">◈ <span onclick="window.location.reload()">SAAE TROMBAS<small>Reservatorios</small></span></div>
+            <div class="brand">◈ <span onclick="window.location.reload()">SAAE
+                    TROMBAS<small>Reservatorios</small></span></div>
             <nav>
                 <a class="active" href="#visao">▦ Visão geral</a>
                 <a href="#reservatorios">◉ Reservatórios</a>
@@ -37,7 +39,8 @@ $titulo = 'SAAE | Painel Reservatorios';
                     <p class="eyebrow">CENTRAL DE MONITORAMENTO</p>
                     <h1>Painel de operações</h1>
                     <p class="muted">Acompanhamento das estações e reservatórios</p>
-                </div><span class="comunicando">● Sistema em Pleno Funcionamento </span><!---se tiver falha de comunicaçao em algum heartbeat mudar class para falhacomunicacao -->
+                </div><span class="comunicando">● Sistema em Pleno Funcionamento
+                </span><!---se tiver falha de comunicaçao em algum heartbeat mudar class para falhacomunicacao -->
             </header>
             <section id="visao" class="stats">
                 <article class="stat"><span>COMUNICAÇÃO CAIXA ALTA</span><strong id="cxAlta-status" class="unknown">
@@ -46,6 +49,60 @@ $titulo = 'SAAE | Painel Reservatorios';
                 <article class="stat"><span>COMUNICAÇÃO CÓRREGO</span><strong id="corrego-status" class="unknown">
                         <p></p>
                     </strong><small id="corrego-detalhe">Consultando heartbeat</small></article>
+                <article class="stat stat-funcionamento">
+                    <div class="stat-header">
+                        <div id="funcionamento-conteudo" hidden>
+                            <div class="funcionamento-grid">
+
+                                <div class="funcionamento-item">
+                                    <small>HORARIO DE INÍCIO</small>
+                                    <strong id="horario-inicio">--:--:--</strong>
+                                </div>
+
+                                <div class="funcionamento-item">
+                                    <small>TEMPO TRABALHADO TOTAL</small>
+                                    <strong id="tempo-trabalho">--:--:--</strong>
+                                </div>
+
+                                <div class="funcionamento-item">
+                                    <small>TEMPO BOMBA LIGADA</small>
+                                    <strong id="tempo-ligada" class="tempo-ligada">--:--:--</strong>
+                                </div>
+
+                                <div class="funcionamento-item">
+                                    <small>TEMPO BOMBA DESLIGADA</small>
+                                    <strong id="tempo-desligada" class="tempo-desligada">--:--:--</strong>
+                                </div>
+
+                                <div class="funcionamento-item">
+                                    <small>1º CAIXA ALTA 100%</small>
+                                    <strong id="primeiro-alta-100">--:--:--</strong>
+                                </div>
+
+                                <div class="funcionamento-item">
+                                    <small>1º CAIXA QUADRADA 100%</small>
+                                    <strong id="primeiro-quadrada-100">--:--:--</strong>
+                                </div>
+
+                            </div>
+                        </div>
+                        <button type="button" id="toggle-funcionamento" class="btn-visibilidade"
+                            title="Mostrar funcionamento" aria-label="Mostrar funcionamento" aria-expanded="false"
+                            onclick="toggleFuncionamento()">
+
+                            <svg id="icone-visibilidade" xmlns="http://www.w3.org/2000/svg" width="20" height="20"
+                                viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                                stroke-linecap="round" stroke-linejoin="round">
+
+                                <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12" />
+                                <circle cx="12" cy="12" r="3" />
+                                <path id="linha-ocultar" d="M3 3l18 18" />
+
+                            </svg>
+                        </button>
+
+                    </div>
+                </article>
             </section>
             <div class="content">
                 <section id="reservatorios" class="panel">
@@ -97,9 +154,7 @@ $titulo = 'SAAE | Painel Reservatorios';
                             <span class="switch-status" id="bomba-status">Indisponível</span>
                         </div>
 
-                        <p id="bomba-comando-info"
-                            role="status"
-                            aria-live="polite">
+                        <p id="bomba-comando-info" role="status" aria-live="polite">
                             Verificando disponibilidade do controle da bomba...
                         </p>
                     </div>
@@ -120,9 +175,7 @@ $titulo = 'SAAE | Painel Reservatorios';
                             <span class="switch-status" id="sirene-status">Indisponível</span>
                         </div>
 
-                        <p id="sirene-comando-info"
-                            role="status"
-                            aria-live="polite">
+                        <p id="sirene-comando-info" role="status" aria-live="polite">
                             Verificando disponibilidade do controle da sirene...
                         </p>
                     </div>
@@ -131,21 +184,23 @@ $titulo = 'SAAE | Painel Reservatorios';
             <footer>Licensa de uso para: SAAE - Trombas</footer>
             <footer>Desenvolvido por Samuel Rocha — 2026.
 
-Todos os direitos reservados sobre as contribuições originais, na extensão permitida pela legislação aplicável.</footer>
+                Todos os direitos reservados sobre as contribuições originais, na extensão permitida pela legislação
+                aplicável.</footer>
         </main>
     </div>
     <script src="assets/js/painel.js" defer></script>
 
     <!-- CENTRAL DE ALERTAS -->
-    <div id="alerta-indicador" hidden style="position:fixed;right:18px;bottom:18px;z-index:9998;background:#991b1b;color:white;border-radius:10px;padding:12px 16px;box-shadow:0 5px 25px #0007;">
-        <button id="alerta-reabrir" type="button" style="color:inherit;background:transparent;border:0;cursor:pointer;font-weight:bold;">⚠ Alertas ativos — visualizar</button>
+    <div id="alerta-indicador" hidden
+        style="position:fixed;right:18px;bottom:18px;z-index:9998;background:#991b1b;color:white;border-radius:10px;padding:12px 16px;box-shadow:0 5px 25px #0007;">
+        <button id="alerta-reabrir" type="button"
+            style="color:inherit;background:transparent;border:0;cursor:pointer;font-weight:bold;">⚠ Alertas ativos —
+            visualizar</button>
         <span id="alerta-indicador-contagem"></span>
     </div>
     <div id="alerta-modal" class="alerta-overlay" hidden>
 
-        <div class="alerta-janela" role="dialog"
-            aria-modal="true"
-            aria-labelledby="alerta-titulo">
+        <div class="alerta-janela" role="dialog" aria-modal="true" aria-labelledby="alerta-titulo">
 
             <div class="alerta-cabecalho">
                 <h2 id="alerta-titulo">
@@ -170,26 +225,24 @@ Todos os direitos reservados sobre as contribuições originais, na extensão pe
 
             <div class="alerta-rodape">
 
-                <button type="button"
-                    id="alerta-silenciar">
+                <button type="button" id="alerta-silenciar">
                     Silenciar por 5 minutos
                 </button>
 
-                <button type="button"
-                    id="alerta-fechar">
+                <button type="button" id="alerta-fechar">
                     Fechar alerta
                 </button>
 
             </div>
 
-            <p id="alerta-silencio-status"
-                aria-live="polite"></p>
+            <p id="alerta-silencio-status" aria-live="polite"></p>
 
         </div>
 
     </div>
     <!-- FIM CENTRAL DE ALERTAS -->
-    <p id="alerta-audio-info" aria-live="polite" style="position:fixed;left:16px;bottom:12px;z-index:9997;font-size:12px;color:#d1d5db;"></p>
+    <p id="alerta-audio-info" aria-live="polite"
+        style="position:fixed;left:16px;bottom:12px;z-index:9997;font-size:12px;color:#d1d5db;"></p>
     <!-- MODAL DE ACESSO REMOTO -->
     <div id="modal-token" class="modal-token-overlay" hidden>
         <div class="modal-token-janela">
@@ -233,7 +286,7 @@ Todos os direitos reservados sobre as contribuições originais, na extensão pe
             botaoRevogar.hidden = !tokenAtivo;
         }
 
-        botaoRevogar.addEventListener('click', async function() {
+        botaoRevogar.addEventListener('click', async function () {
             if (!tokenAtivo || botaoRevogar.disabled) return;
             if (!confirm('Revogar o acesso remoto agora? O Cloudflare será encerrado e o código deixará de funcionar.')) return;
             erroRevogacao.hidden = true;
@@ -264,7 +317,7 @@ Todos os direitos reservados sobre as contribuições originais, na extensão pe
             }
         });
 
-        botaoToken.addEventListener('click', async function(event) {
+        botaoToken.addEventListener('click', async function (event) {
 
             event.preventDefault();
 
@@ -324,7 +377,7 @@ Todos os direitos reservados sobre as contribuições originais, na extensão pe
                 area.textContent = 'Erro: ' + erro.message;
             }
         });
-        document.getElementById('token-fechar').addEventListener('click', function() {
+        document.getElementById('token-fechar').addEventListener('click', function () {
             modalToken.hidden = true;
         });
     </script>
@@ -371,7 +424,7 @@ Todos os direitos reservados sobre as contribuições originais, na extensão pe
             contadorToken = setInterval(atualizarTempoToken, 1000);
         }
 
-        toastToken.addEventListener('click', function() {
+        toastToken.addEventListener('click', function () {
             if (!tokenAtivo) return;
 
             // Recupera o código do token ativo
@@ -395,6 +448,29 @@ Todos os direitos reservados sobre as contribuições originais, na extensão pe
             atualizarBotaoRevogar();
             modalToken.hidden = false;
         });
+
+
+        /////////////visibilidade do card/////////////
+        function toggleFuncionamento() {
+            const card = document.querySelector('.stat-funcionamento');
+            const conteudo = document.getElementById('funcionamento-conteudo');
+            const linha = document.getElementById('linha-ocultar');
+            const botao = document.getElementById('toggle-funcionamento');
+
+            const mostrar = !card.classList.contains('aberto');
+
+            card.classList.toggle('aberto', mostrar);
+            conteudo.hidden = !mostrar;
+
+            linha.style.display = mostrar ? 'none' : '';
+
+            botao.title = mostrar
+                ? 'Ocultar funcionamento'
+                : 'Mostrar funcionamento';
+
+            botao.setAttribute('aria-label', botao.title);
+            botao.setAttribute('aria-expanded', String(mostrar));
+        }
     </script>
 
 </body>

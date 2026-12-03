@@ -5,7 +5,7 @@ import time
 from pathlib import Path
 from Adafruit_IO import MQTTClient
 from config import USUARIO, CHAVE
-from banco import inicializar_banco, salvar_dado
+from banco import inicializar_banco, salvar_dado, registrar_evento_funcionamento
 
 FEEDS = ("estacao-heartbeat", "bombacorrego", "estadorele", "nivelalta",
          "nivelquadrada", "sirene", "statussirene")
@@ -21,7 +21,27 @@ if not logger.handlers:
     logger.addHandler(handler)
 
 
+# Valores recebidos inicialmente servem apenas como referência, não como eventos.
+# Reiniciamos esta referência a cada reconexão.
+ultimo_valor = {}
+
+
+def normalizar(feed, valor):
+    bruto = str(valor).strip()
+    if feed == "bombacorrego":
+        return bruto.upper()
+    if feed == "estadorele":
+        return bruto.lower()
+    if feed in ("nivelalta", "nivelquadrada"):
+        try:
+            return float(bruto.replace(",", "."))
+        except ValueError:
+            return None
+    return bruto
+
+
 def conectado(cliente):
+    ultimo_valor.clear()
     logger.info("Conectado ao Adafruit IO; restaurando assinaturas")
     for feed in FEEDS:
         try:
@@ -49,11 +69,31 @@ def mensagem(cliente, feed_id, payload):
     if feed_id not in FEEDS:
         return
     try:
-        # Evitar marcar resposta /get como heartbeat novo.
-        # Para outros feeds, uma resposta de /get é um estado conhecido,
-        # não necessariamente um evento físico recente.
-        salvar_dado(feed_id, payload, "MQTT")
-        logger.info("Recebido %s = %s; gravado no SQLite", feed_id, payload)
+        valor = normalizar(feed_id, payload)
+        primeira_observacao = feed_id not in ultimo_valor
+        anterior = ultimo_valor.get(feed_id)
+
+        # Heartbeat precisa continuar sendo tratado como evento MQTT atual.
+        # Para outros feeds, o primeiro retorno após /get NÃO é uma transição.
+        origem = "INICIALIZACAO" if primeira_observacao and feed_id != "estacao-heartbeat" else "MQTT"
+        salvar_dado(feed_id, payload, origem)
+        ultimo_valor[feed_id] = valor
+
+        if primeira_observacao or valor == anterior:
+            return
+
+        if feed_id == "bombacorrego" and valor == "HIGH":
+            registrar_evento_funcionamento("primeiro_high", "HIGH")
+            # Estado conhecido no momento do primeiro comando HIGH.
+            rele = ultimo_valor.get("estadorele")
+            estado_inicial = rele if rele in ("ligado", "desligado") else "desconhecido"
+            registrar_evento_funcionamento("rele_estado", estado_inicial)
+        elif feed_id == "estadorele" and valor in ("ligado", "desligado"):
+            registrar_evento_funcionamento("rele_estado", valor)
+        elif feed_id == "nivelalta" and valor is not None and valor >= 100 and anterior is not None and anterior < 100:
+            registrar_evento_funcionamento("primeiro_alta_100", "100")
+        elif feed_id == "nivelquadrada" and valor is not None and valor >= 100 and anterior is not None and anterior < 100:
+            registrar_evento_funcionamento("primeiro_quadrada_100", "100")
     except Exception:
         logger.exception("Erro ao gravar feed %s", feed_id)
 

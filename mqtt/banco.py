@@ -2,6 +2,14 @@
 import sqlite3
 from pathlib import Path
 from datetime import datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from datetime import timezone, timedelta
+
+try:
+    FUSO = ZoneInfo("America/Sao_Paulo")
+except ZoneInfoNotFoundError:
+    # Windows sem pacote tzdata: Brasília permanece UTC-03 atualmente.
+    FUSO = timezone(timedelta(hours=-3))
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 CAMINHO_BANCO = BASE_DIR / "dados" / "saae.db"
@@ -48,6 +56,34 @@ def inicializar_banco():
                     origem TEXT NOT NULL
                 )
             """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS funcionamento_eventos (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                dia TEXT NOT NULL,
+                tipo TEXT NOT NULL,
+                valor TEXT NOT NULL,
+                data_hora TEXT NOT NULL,
+                timestamp INTEGER NOT NULL
+            )
+        """)
+        conn.execute("""
+            CREATE UNIQUE INDEX IF NOT EXISTS unicos_funcionamento_dia
+            ON funcionamento_eventos(dia, tipo)
+            WHERE tipo IN ('primeiro_high', 'primeiro_alta_100', 'primeiro_quadrada_100')
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_funcionamento_dia ON funcionamento_eventos(dia, timestamp, id)")
+
+
+def registrar_evento_funcionamento(tipo, valor=""):
+    """Registra transição observada, nunca uma resposta /get inicial."""
+    agora = datetime.now(FUSO)
+    with conectar() as conn:
+        conn.execute("""
+            INSERT OR IGNORE INTO funcionamento_eventos
+                (dia, tipo, valor, data_hora, timestamp)
+            VALUES (?, ?, ?, ?, ?)
+        """, (agora.date().isoformat(), tipo, str(valor),
+              agora.isoformat(timespec="seconds"), int(agora.timestamp())))
 
 
 def salvar_dado(feed, valor, origem="MQTT"):
