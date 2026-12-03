@@ -106,11 +106,13 @@ try {
         'critico' => $divergenciaAtiva && $segundosDivergencia > 120
     ];
 
-    // Funcionamento diário: somente eventos observados após instalar esta versão.
-    // Horários no fuso de Brasília; contadores reconstituídos a partir do SQLite.
+    // FUNCIONAMENTO DO DIA — reconstrução usando as tabelas originais.
+    // O primeiro comando HIGH inicia a jornada; o estado do rele determina os tempos.
     $fuso = new DateTimeZone('America/Sao_Paulo');
     $agora = new DateTimeImmutable('now', $fuso);
     $hoje = $agora->format('Y-m-d');
+    $comecoDia = $agora->setTime(0, 0, 0)->getTimestamp();
+    $fim = $agora->getTimestamp();
     $funcionamento = [
         'data' => $hoje,
         'horario_inicio' => null,
@@ -121,55 +123,146 @@ try {
         'primeiro_quadrada_100' => null,
         'calculado_em' => $agora->format(DateTimeInterface::ATOM),
         'completo' => false,
-        'estado_atual' => null
+        'estado_atual' => null,
+        'inicio_inferido' => false,
+        'intervalos_desconhecidos_segundos' => 0,
+        'tempos_parciais' => false,
+        'observacao_tempos' => null
     ];
 
-    $existeEventos = $pdo->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'funcionamento_eventos'")->fetchColumn();
+    $dataEvento = static function (string $texto): ?int {
+        try { return (new DateTimeImmutable($texto))->getTimestamp(); }
+        catch (Throwable $e) { return null; }
+    };
+    $fmt = static function (int $segundos) use ($fuso): string {
+        return (new DateTimeImmutable('@' . $segundos))->setTimezone($fuso)->format('H:i:s');
+    };
+    $eventos = [];
+    $existeEventos = (bool)$pdo->query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='funcionamento_eventos'")->fetchColumn();
     if ($existeEventos) {
-        $stmt = $pdo->prepare('SELECT tipo, valor, data_hora, timestamp FROM funcionamento_eventos WHERE dia = ? ORDER BY timestamp ASC, id ASC');
-        $stmt->execute([$hoje]);
-        $eventos = $stmt->fetchAll();
-        $inicio = null;
-        foreach ($eventos as $evento) {
-            $tipo = $evento['tipo'];
-            if ($tipo === 'primeiro_high' && $inicio === null) {
-                $inicio = (int)$evento['timestamp'];
-                $funcionamento['horario_inicio'] = (new DateTimeImmutable('@' . $inicio))->setTimezone($fuso)->format('H:i:s');
-            } elseif ($tipo === 'primeiro_alta_100' && $funcionamento['primeiro_alta_100'] === null) {
-                $funcionamento['primeiro_alta_100'] = (new DateTimeImmutable('@' . $evento['timestamp']))->setTimezone($fuso)->format('H:i:s');
-            } elseif ($tipo === 'primeiro_quadrada_100' && $funcionamento['primeiro_quadrada_100'] === null) {
-                $funcionamento['primeiro_quadrada_100'] = (new DateTimeImmutable('@' . $evento['timestamp']))->setTimezone($fuso)->format('H:i:s');
+        $consultaDiario = $pdo->prepare('SELECT id, tipo, valor, timestamp FROM funcionamento_eventos WHERE dia=? ORDER BY timestamp, id');
+        $consultaDiario->execute([$hoje]);
+        $eventos = $consultaDiario->fetchAll();
+    }
+
+    $inicio = null;
+    foreach ($eventos as $evento) {
+        $t = (int)$evento['timestamp'];
+        if ($t < $comecoDia || $t > $fim) continue;
+        if ($evento['tipo'] === 'primeiro_high' && $inicio === null) $inicio = $t;
+        if ($evento['tipo'] === 'primeiro_alta_100' && $funcionamento['primeiro_alta_100'] === null) $funcionamento['primeiro_alta_100'] = $fmt($t);
+        if ($evento['tipo'] === 'primeiro_quadrada_100' && $funcionamento['primeiro_quadrada_100'] === null) $funcionamento['primeiro_quadrada_100'] = $fmt($t);
+    }
+
+    // Recuperar primeiro HIGH diretamente dos comandos, caso o evento-resumo
+    // ainda não existisse (ex.: quando a nova versão foi instalada no meio do dia).
+    if ($inicio === null) {
+        $anterior = null;
+        $cmd = $pdo->query('SELECT valor, origem, data_hora FROM bombacorrego ORDER BY id ASC');
+        while ($registro = $cmd->fetch()) {
+            $t = $dataEvento((string)$registro['data_hora']);
+            if ($t === null || $t > $fim) continue;
+            $valor = strtoupper(trim((string)$registro['valor']));
+            if (!in_array($valor, ['HIGH','LOW'], true)) continue;
+            $inicializacao = $registro['origem'] === 'INICIALIZACAO';
+            if ($t >= $comecoDia && $valor === 'HIGH' && $anterior !== 'HIGH' && !$inicializacao) {
+                $inicio = $t;
+                $funcionamento['inicio_inferido'] = true;
+                break;
+            }
+            $anterior = $valor;
+        }
+    }
+
+    // Recupera transições do nível das caixas, respeitando a primeira chegada
+    // a 100% por dia e sem contar a primeira leitura isolada como transição.
+    foreach (['nivelalta' => 'primeiro_alta_100', 'nivelquadrada' => 'primeiro_quadrada_100'] as $tabela => $chave) {
+        if ($funcionamento[$chave] !== null) continue;
+        $anterior = null;
+        $consultaNivel = $pdo->query("SELECT valor, origem, data_hora FROM {$tabela} ORDER BY id ASC");
+        while ($registro = $consultaNivel->fetch()) {
+            $t = $dataEvento((string)$registro['data_hora']);
+            if ($t === null || $t > $fim) continue;
+            $n = str_replace(',', '.', trim((string)$registro['valor']));
+            if (!is_numeric($n)) continue;
+            $atual = (float)$n;
+            if ($t >= $comecoDia && $anterior !== null && $anterior < 100 && $atual >= 100 && $registro['origem'] !== 'INICIALIZACAO') {
+                $funcionamento[$chave] = $fmt($t);
+                break;
+            }
+            $anterior = $atual;
+        }
+    }
+
+    if ($inicio !== null) {
+        $funcionamento['horario_inicio'] = $fmt($inicio);
+        $funcionamento['tempo_trabalho_segundos'] = max(0, $fim - $inicio);
+
+        // Pré-estado do relé: última leitura conhecida ANTES ou NO instante do
+        // primeiro HIGH. Sem essa busca, o primeiro intervalo fica desconhecido,
+        // embora a informação já exista no banco.
+        $estado = null;
+        $marcas = [];
+        $releHistorico = $pdo->query('SELECT id, valor, origem, data_hora FROM estadorele ORDER BY id ASC');
+        while ($registro = $releHistorico->fetch()) {
+            $t = $dataEvento((string)$registro['data_hora']);
+            if ($t === null || $t > $fim) continue;
+            $valor = strtolower(trim((string)$registro['valor']));
+            if (!in_array($valor, ['ligado','desligado'], true)) continue;
+            if ($t <= $inicio) {
+                $estado = $valor;
+            } else {
+                $marcas[] = ['t' => $t, 'estado' => $valor, 'origem' => $registro['origem'], 'ordem' => (int)$registro['id']];
             }
         }
-        if ($inicio !== null) {
-            $fim = $agora->getTimestamp();
-            $funcionamento['tempo_trabalho_segundos'] = max(0, $fim - $inicio);
-            $ultimaMarca = $inicio;
-            $estado = null;
-            $ligada = 0;
-            $desligada = 0;
-            $incerto = false;
-            foreach ($eventos as $evento) {
-                if ($evento['tipo'] !== 'rele_estado') continue;
-                $marca = (int)$evento['timestamp'];
-                if ($marca < $inicio || $marca > $fim) continue;
-                $delta = max(0, $marca - $ultimaMarca);
-                if ($estado === 'ligado') $ligada += $delta;
-                elseif ($estado === 'desligado') $desligada += $delta;
-                elseif ($delta > 0) $incerto = true;
-                $estado = strtolower(trim((string)$evento['valor']));
-                $ultimaMarca = $marca;
-            }
-            $delta = max(0, $fim - $ultimaMarca);
+        // Transições adicionais do histórico diário. Úteis se houver uma
+        // escrita em uma tabela e falha temporária ao escrever na outra.
+        foreach ($eventos as $evento) {
+            if ($evento['tipo'] !== 'rele_estado') continue;
+            $t = (int)$evento['timestamp'];
+            $v = strtolower(trim((string)$evento['valor']));
+            if (!in_array($v, ['ligado','desligado'], true)) continue;
+            if ($t <= $inicio) { if ($t === $inicio) $estado = $v; continue; }
+            if ($t > $fim) continue;
+            $marcas[] = ['t' => $t, 'estado' => $v, 'origem' => 'EVENTO_DIARIO', 'ordem' => 0];
+        }
+        usort($marcas, static fn($a,$b) => ($a['t'] <=> $b['t']) ?: ($a['ordem'] <=> $b['ordem']));
+        $ultima = $inicio;
+        $ligada = 0;
+        $desligada = 0;
+        $desconhecido = 0;
+        foreach ($marcas as $marca) {
+            $delta = max(0, $marca['t'] - $ultima);
             if ($estado === 'ligado') $ligada += $delta;
             elseif ($estado === 'desligado') $desligada += $delta;
-            elseif ($delta > 0) $incerto = true;
-            $funcionamento['estado_atual'] = $estado;
-            if (!$incerto) {
-                $funcionamento['tempo_ligada_segundos'] = $ligada;
-                $funcionamento['tempo_desligada_segundos'] = $desligada;
-                $funcionamento['completo'] = true;
+            else $desconhecido += $delta;
+            // Uma leitura de inicialização que contradiz o último estado conhecido
+            // indica mudança durante a desconexão; o intervalo exato não é sabido.
+            if ($marca['origem'] === 'INICIALIZACAO' && $estado !== null && $estado !== $marca['estado']) {
+                if ($estado === 'ligado') $ligada -= $delta;
+                elseif ($estado === 'desligado') $desligada -= $delta;
+                $desconhecido += $delta;
             }
+            $estado = $marca['estado'];
+            $ultima = $marca['t'];
+        }
+        $delta = max(0, $fim - $ultima);
+        if ($estado === 'ligado') $ligada += $delta;
+        elseif ($estado === 'desligado') $desligada += $delta;
+        else $desconhecido += $delta;
+        $funcionamento['estado_atual'] = $estado;
+        $funcionamento['intervalos_desconhecidos_segundos'] = $desconhecido;
+        // Sempre expor o tempo dos trechos observados. Quando existe uma lacuna,
+        // esses são acumulados PARCIAIS (mínimos conhecidos), não o total exato.
+        // A interface pode exibir o valor e sinalizar a incerteza pelo campo
+        // tempos_parciais/observacao_tempos, sem inventar os trechos ausentes.
+        $funcionamento['tempo_ligada_segundos'] = $ligada;
+        $funcionamento['tempo_desligada_segundos'] = $desligada;
+        $funcionamento['completo'] = ($desconhecido === 0);
+        $funcionamento['tempos_parciais'] = ($desconhecido > 0);
+        if ($desconhecido > 0) {
+            $funcionamento['observacao_tempos'] =
+                'Totais parciais: existem intervalos sem estado confirmado do relé.';
         }
     }
 

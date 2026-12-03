@@ -727,7 +727,14 @@ async function atualizarPainel() {
         if (!resultado.sucesso) throw new Error(resultado.mensagem || "Erro na API");
         validarHeartbeatDaSessao(resultado.comunicacao);
         dadosFuncionamento = resultado.funcionamento_dia || null;
-        if (dadosFuncionamento) dadosFuncionamento.recebido_browser_em = Date.now();
+        if (dadosFuncionamento) {
+            // Confere com o mesmo feed que alimenta "Estado do rele" no painel.
+            const releAoVivo = String(resultado.feeds?.estadorele?.valor ?? '').trim().toLowerCase();
+            if (releAoVivo === 'ligado' || releAoVivo === 'desligado') {
+                dadosFuncionamento.estado_atual = releAoVivo;
+            }
+            dadosFuncionamento.recebido_browser_em = Date.now();
+        }
         renderizarFuncionamento();
         const feeds = resultado.feeds || {};
         atualizarNivel("nivelalta", "nivel-alta-agua", "nivel-alta-texto", feeds);
